@@ -8,10 +8,11 @@ its own `pyproject.toml`, lockfile and README, and runs on its own.
 |---|---|---|
 | [`single-agent/`](single-agent/) | One agent loop creates a sandbox, fetches a page with bash, saves notes, reads them back and answers. | H3N-275 |
 | [`orchestrator/`](orchestrator/) | A main agent splits a prompt into up to 3 tasks and delegates them to parallel sub-agents, each in its own sandbox, then combines their reports. | H3N-277 |
+| [`chat-jobs/`](chat-jobs/) | A terminal chat about UK MPs queues research jobs; one worker runs them in order, each as a sub-agent in an E2B sandbox with a headless browser and Crawlee, while the chat carries on. | H3N-278 |
 
 ## Setup
 
-Both spikes read their keys from one `.env` at the repo root:
+All three spikes read their keys from one `.env` at the repo root:
 
 ```
 cp .env.example .env    # then set E2B_API_KEY and OPENAI_API_KEY
@@ -25,6 +26,7 @@ cp .env.example .env    # then set E2B_API_KEY and OPENAI_API_KEY
 ```
 cd single-agent && uv run main.py
 cd orchestrator && uv run main.py
+cd chat-jobs && uv run main.py      # build its sandbox template first: see chat-jobs/README.md
 ```
 
 See each folder's README for arguments and output.
@@ -36,4 +38,5 @@ See each folder's README for arguments and output.
 docs/plans/         design and plan docs for each spike
 single-agent/       spike 1
 orchestrator/       spike 2
+chat-jobs/          spike 3
 ```
