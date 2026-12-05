@@ -1,18 +1,39 @@
-# E2B sandbox spike
+# E2B sandbox spikes
 
-A throwaway spike (Linear H3N-275). A hand-built LangGraph agent on an OpenAI
-model creates an E2B sandbox, fetches a web page with bash, writes what it
-finds to `/home/user/notes.md`, reads that file back and answers from it. The
-notes file is copied to `outputs/` and the sandbox is always killed.
+Throwaway experiments with [E2B](https://e2b.dev) sandboxes driven by
+LangGraph agents on OpenAI models. Each spike is a self-contained folder with
+its own `pyproject.toml`, lockfile and README, and runs on its own.
 
-Not meant to be kept or extended.
+| Folder | What it tests | Linear |
+|---|---|---|
+| [`single-agent/`](single-agent/) | One agent loop creates a sandbox, fetches a page with bash, saves notes, reads them back and answers. | H3N-275 |
+| [`orchestrator/`](orchestrator/) | A main agent splits a prompt into up to 3 tasks and delegates them to parallel sub-agents, each in its own sandbox, then combines their reports. | H3N-277 |
 
-## Run
+## Setup
 
-1. `cp .env.example .env` and set `E2B_API_KEY` and `OPENAI_API_KEY`.
-   `OPENAI_MODEL` is optional (default `gpt-5.4-mini`).
-2. `uv run main.py` for the default: the LangGraph releases feed and
-   "What changed in the newest version?".
-3. Or `uv run main.py "<url>" "<question>"`.
+Both spikes read their keys from one `.env` at the repo root:
 
-Design and plan: `docs/plans/2026-12-04-e2b-sandbox-spike-*.md`.
+```
+cp .env.example .env    # then set E2B_API_KEY and OPENAI_API_KEY
+```
+
+`OPENAI_MODEL` is optional (default `gpt-5.4-mini`). Needs Python 3.12 and
+[uv](https://docs.astral.sh/uv/).
+
+## Run a spike
+
+```
+cd single-agent && uv run main.py
+cd orchestrator && uv run main.py
+```
+
+See each folder's README for arguments and output.
+
+## Layout
+
+```
+.env.example        keys template (copy to .env, never committed)
+docs/plans/         design and plan docs for each spike
+single-agent/       spike 1
+orchestrator/       spike 2
+```

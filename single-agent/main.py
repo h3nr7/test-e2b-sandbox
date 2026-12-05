@@ -50,7 +50,7 @@ class Settings(BaseModel):
 
 
 def load_settings() -> Settings:
-    load_dotenv(Path(__file__).parent / ".env")
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # the repo root's .env
     raw = {
         "openai_api_key": os.environ.get("OPENAI_API_KEY", ""),
         "e2b_api_key": os.environ.get("E2B_API_KEY", ""),
