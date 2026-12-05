@@ -12,6 +12,48 @@ Throwaway; not meant to be kept or extended. It shares no code with
 
 ## Two flows, and where they meet
 
+```mermaid
+flowchart TD
+    user(["You, in the terminal"])
+
+    subgraph chat["Chat flow: main.py"]
+        agent["Chat agent<br/>LangGraph loop, 8 turns per message"]
+        facts["house_facts<br/>find_members"]
+        submit["research_member"]
+        read["research_status<br/>read_research"]
+    end
+
+    subgraph event["Event flow: jobs.py, researcher.py"]
+        queue["FIFO queue<br/>5 jobs at most, one per member"]
+        worker["Worker thread<br/>one job at a time"]
+        researcher["Research sub-agent<br/>20 turns, one tool: run_bash"]
+        sandbox["E2B sandbox<br/>curl, jq, python3, browse, crawl"]
+    end
+
+    snapshot[("data/house.json<br/>snapshot of the Commons")]
+    files[("outputs/member/<br/>progress.md, personal.md,<br/>party.md, news-YYYY.md")]
+    notice[/"Job notice"/]
+
+    user -->|message| agent
+    agent -->|answer| user
+    agent --> facts
+    agent --> submit
+    agent --> read
+    facts -->|reads| snapshot
+    submit -->|"queue.submit(), returns at once"| queue
+    queue -->|oldest first| worker
+    worker -->|runs| researcher
+    researcher <-->|commands and output| sandbox
+    worker -->|progress.md| files
+    researcher -->|research files| files
+    read -->|reads| files
+    worker -->|job ends| notice
+    notice -.->|sent with your next message| agent
+```
+
+The dotted arrow is the only way a finished job reaches the chat agent: the
+notice waits until you next send a message.
+
 - **Chat flow** (`main.py`). A LangGraph tool-calling loop with a
   checkpointer, so it remembers the conversation; at most 8 model turns per
   message. It answers from `data/house.json`, a committed snapshot of the
