@@ -137,6 +137,19 @@ def test_spelling_is_restored_from_the_chunk_text():
                               "BBC Radio London"]
 
 
+@pytest.mark.parametrize("target, text, spelling", [
+    ("Derry City Council", "He was elected to Londonderry City Council in 1981 and later Derry City Council.",
+     "Derry City Council"),  # not inside a longer word (Gregory Campbell's real chunk)
+    ("Ford", "He studied at Oxford before working at Ford.", "Ford"),
+    ("Labour Party", "the labour party movement grew, and he joined the Labour Party.", "Labour Party"),  # capital
+    ("Bbc Radio London", "the bbc radio london archive", "bbc radio london"),  # only lower case: the first
+    ("Ovum Ltd", "He worked for Ovum Limited.", "Ovum Ltd"),  # no whole match: as it came
+    ("Ovum Ltd", None, "Ovum Ltd"),
+])
+def test_text_spelling_takes_a_whole_name_and_prefers_a_capital(target, text, spelling):
+    assert stage4_graph.text_spelling(target, text) == spelling
+
+
 def test_without_chunk_texts_targets_stay_as_they_came():
     graph = clean([record(rel("University Of Edinburgh"))], MEMBERS)
     assert targets(graph) == ["University Of Edinburgh"]

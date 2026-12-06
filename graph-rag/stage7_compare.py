@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from common import COMPARE_FILE, ROOT, fail, load_settings
+from common import COMPARE_FILE, ROOT, fail, load_settings, require_loaded_graph
 from plain_rag import PlainRag
 from stage6_chat import GraphChat
 
@@ -54,6 +54,7 @@ def main() -> None:
         tool_lines.append(line)
 
     chat = GraphChat(settings, echo=echo)  # stops with the docker compose hint if Memgraph is down
+    require_loaded_graph(chat.graph)  # stops naming stage 4 if nothing was loaded
     plain = PlainRag(settings)  # stops naming stage 5 if there is no index
 
     sections = []

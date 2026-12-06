@@ -70,10 +70,59 @@ def test_read_only_accepts_a_match_return():
 
 
 @pytest.mark.parametrize("word", ["CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "DROP", "LOAD", "CALL",
-                                  "FOREACH"])
+                                  "FOREACH", "ALTER", "GRANT", "REVOKE", "DENY", "TERMINATE", "STORAGE", "RECOVER",
+                                  "FREE", "ANALYZE", "LOCK", "UNLOCK", "REGISTER"])
 def test_read_only_rejects_each_write_word_in_any_case(word):
     for spelling in (word, word.lower(), word.capitalize()):
         assert not is_read_only(f"MATCH (n:MP) {spelling} n RETURN n"), spelling
+
+
+# Each of these changed the graph on a real Memgraph 3.14: a number needs no space before a keyword.
+WRITE_AFTER_A_NUMBER = [
+    "MATCH (n:MP) WHERE n.id > 0SET n.name = 'x'",
+    "UNWIND [1] AS x WITH x WHERE x = 1CREATE (m:Hacked)",
+    "MATCH (n) WHERE n.id > 0REMOVE n:MP",
+    "MATCH (n:MP) WITH n SKIP 0MERGE (p:X)",
+    "MATCH ()-[r]->() WITH r LIMIT 99999999DELETE r",
+    "MATCH (n:MP) WHERE n.id < 0xaSET n.hex = 2",  # a hexadecimal number ends in a letter
+]
+
+
+@pytest.mark.parametrize("query", WRITE_AFTER_A_NUMBER)
+def test_read_only_rejects_a_write_word_right_after_a_number(query):
+    assert not is_read_only(query)
+
+
+@pytest.mark.parametrize("query", [
+    "STORAGE MODE IN_MEMORY_ANALYTICAL", 'RECOVER SNAPSHOT "/x" FORCE', 'TERMINATE TRANSACTIONS "1"',
+    "ALTER USER x", "GRANT ALL PRIVILEGES TO x", "REVOKE ALL PRIVILEGES FROM x", "DENY ALL PRIVILEGES TO x",
+    "FREE MEMORY", "ANALYZE GRAPH", "LOCK DATA DIRECTORY", "UNLOCK DATA DIRECTORY", "START ALL STREAMS",
+    "STOP ALL STREAMS", 'REGISTER REPLICA r SYNC TO "127.0.0.1:10000"', "PROFILE MATCH (n) RETURN n",
+])
+def test_read_only_rejects_memgraph_admin_statements(query):
+    assert not is_read_only(query)
+
+
+@pytest.mark.parametrize("query", [
+    "MATCH (n:MP) RETURN n.offset, n.reset",  # a write word inside a longer word is fine
+    "MATCH (c:Constituency) WHERE c.name CONTAINS 'Somerset' RETURN c.name",
+    "  match (m:MP) return m.name",
+    "OPTIONAL MATCH (m:MP)-[:HELD_POST]->(p) RETURN p.name",
+    "WITH 'Leeds' AS t MATCH (n) WHERE n.name CONTAINS t RETURN n.name",
+    "UNWIND ['a', 'b'] AS x RETURN x",
+    "RETURN 1",
+    "SHOW INDEX INFO",  # (SHOW STORAGE INFO is refused for the word STORAGE: the safe side)
+])
+def test_read_only_accepts_reads_that_start_with_a_read_clause(query):
+    assert is_read_only(query)
+
+
+@pytest.mark.parametrize("query", WRITE_AFTER_A_NUMBER + ["FREE MEMORY", "STORAGE MODE IN_MEMORY_ANALYTICAL"])
+def test_run_cypher_refuses_the_bypasses_without_touching_the_graph(query):
+    graph = FakeGraph()
+    output = tools_by_name(graph)["run_cypher"].invoke({"query": query})
+    assert graph.calls == []
+    assert output.splitlines()[0] == "refused"
 
 
 # --- the tools ------------------------------------------------------------------
@@ -276,6 +325,25 @@ def test_with_memgraph_stopped_stages_6_and_7_name_docker_compose(stage, tmp_pat
     assert exc.value.code == 1
     out = capsys.readouterr().out
     assert out.startswith("[error] Memgraph is not reachable") and "docker compose up -d" in out
+
+
+@pytest.mark.parametrize("stage", [stage6_chat, stage7_compare])
+def test_with_an_empty_graph_stages_6_and_7_name_stage_4_before_any_model_call(stage, make_chat, tmp_path,
+                                                                              monkeypatch, capsys):
+    _, model, _, _ = make_chat([AIMessage(content="the graph holds nothing")],
+                               graph=FakeGraph(rows=[{"mps": 0, "facts": 0}]))
+    monkeypatch.setattr(stage, "load_settings", lambda: SETTINGS)
+    monkeypatch.setattr(stage, "PlainRag", FakePlain)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("which MPs studied at Leeds?\n"))
+    questions = tmp_path / "questions.txt"
+    questions.write_text("one?\n")
+    monkeypatch.setattr(stage7_compare, "QUESTIONS_FILE", questions)
+    monkeypatch.setattr(stage7_compare, "COMPARE_FILE", tmp_path / "compare.md")
+    with pytest.raises(SystemExit) as exc:
+        stage.main()
+    assert exc.value.code == 1
+    assert capsys.readouterr().out == "[error] the graph is empty: run `uv run stage4_graph.py` first\n"
+    assert model.calls == []
 
 
 # --- stage 7 ------------------------------------------------------------------

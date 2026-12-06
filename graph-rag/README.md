@@ -213,9 +213,14 @@ model turns per message) that has two tools:
 - `find_nodes(text)` finds nodes whose name contains the text, best connected first. The model
   uses it to learn the exact names in the graph ("LSE" is stored as "London School of
   Economics").
-- `run_cypher(query)` runs one read-only Cypher query and returns up to 50 rows. A query with a
-  write word (CREATE, MERGE, SET, DELETE, DETACH, REMOVE, DROP, LOAD, CALL, FOREACH) is refused.
-  A database error goes back to the model as text, so it can fix its query.
+- `run_cypher(query)` runs one read-only Cypher query and returns up to 50 rows. A query is
+  refused unless it starts with MATCH, OPTIONAL MATCH, WITH, UNWIND, RETURN or SHOW; it is also
+  refused if it holds a hexadecimal number or one of these words in any case, even right after a
+  number (`0SET`), but not inside a longer word (`offset`): CREATE, MERGE, SET, DELETE, DETACH,
+  REMOVE, DROP, LOAD, CALL, FOREACH, and Memgraph's ALTER, GRANT, REVOKE, DENY, TERMINATE,
+  STORAGE, RECOVER, FREE, ANALYZE, LOCK, UNLOCK, REGISTER. A word filter is a first line of
+  defence for a demo, not a security boundary; if anything ever gets through, stage 4 rebuilds
+  the graph. A database error goes back to the model as text, so it can fix its query.
 
 The system prompt holds the schema, some notes on Memgraph's Cypher, and the rules: look names
 up first, answer only from query results, never from memory, and say so when the graph has
@@ -362,7 +367,7 @@ kept.
 | Only the four relationship types | 0 | `strict_mode` already enforces this; the rule is a safety net. The node's label always follows from the type, whatever the model called it. |
 | No constituency as a post or council | 156 | The model reads "MP for East Ham" as a post, or as a council seat. |
 | A council must be named as one ("council" or "borough", not the Privy Council) | 96 | The model uses "councillor on" for any body an MP belonged to: all-party groups, the Shadow Cabinet, select committees. |
-| Restore the text's own spelling | (not counted) | The model title-cases names: "Bbc Radio London", "University Of Edinburgh". Each name is looked up, ignoring case, in the chunk it came from, and the text's spelling is used. |
+| Restore the text's own spelling | (not counted) | The model title-cases names: "Bbc Radio London", "University Of Edinburgh". Each name is looked up as a whole name, ignoring case, in the chunk it came from (a capitalised match first), and the text's spelling is used. |
 | Merge names that differ only by case, punctuation, spacing or a leading "The", plus a short alias table ("Oxford University" becomes "University of Oxford") | 61 spellings merged | So one university is one node. |
 | Years cut to four digits; exact duplicates dropped | 94 duplicates | "June 2010" becomes "2010"; one fact found in two chunks becomes one edge. |
 

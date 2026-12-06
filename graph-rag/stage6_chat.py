@@ -36,15 +36,27 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 
 from agent import build_loop
-from common import Settings, connect_graph, load_settings
+from common import Settings, connect_graph, load_settings, require_loaded_graph
 from plain_rag import PlainRag
 
 MAX_TURNS = 8  # model turns per message
 MAX_ROWS = 50  # rows of a query result the model sees
 FIND_LIMIT = 25  # nodes find_nodes returns
 
-# Any of these words, in any case, makes a query a write: it is refused.
-WRITE_WORDS = re.compile(r"\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|LOAD|CALL|FOREACH)\b", re.IGNORECASE)
+# The read-only check (is_read_only), three rules, all ignoring case:
+# 1. A query must start with a read clause. Memgraph's admin statements (STORAGE MODE, FREE MEMORY,
+#    LOCK DATA DIRECTORY, START ALL STREAMS, REGISTER REPLICA, ...) start with other words, so
+#    this refuses all of them, listed below or not.
+READ_START = re.compile(r"\s*(MATCH|OPTIONAL\s+MATCH|WITH|UNWIND|RETURN|SHOW)(?![A-Za-z_])", re.IGNORECASE)
+# 2. No write word anywhere, unless it is part of a longer word ("offset", "Somerset"). A digit
+#    right before still counts: Cypher needs no space after a number ("WHERE n.id > 0SET ...").
+#    First the openCypher writes, then Memgraph's statements that change state (each of these
+#    passed the old guard on Memgraph 3.14); rule 1 already refuses those, this is a second net.
+WRITE_WORDS = re.compile(r"(?<![A-Za-z_])(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|LOAD|CALL|FOREACH"
+                         r"|ALTER|GRANT|REVOKE|DENY|TERMINATE|STORAGE|RECOVER|FREE|ANALYZE|LOCK|UNLOCK|REGISTER)"
+                         r"(?![A-Za-z_])", re.IGNORECASE)
+# 3. No hexadecimal number: it can end in a letter, which hides a write word ("n.id < 0xaSET ...").
+HEX_NUMBER = re.compile(r"\b0x", re.IGNORECASE)
 
 SYSTEM_PROMPT = f"""\
 You answer questions about UK MPs from a knowledge graph in Memgraph. You can \
@@ -104,12 +116,13 @@ council or post, or a path that avoids the party, before a shared party.
 
 
 def is_read_only(query: str) -> bool:
-    """False if the query holds a write word (CREATE, MERGE, SET, DELETE, ...), in any case.
+    """True only for a query that starts with a read clause and holds no write word and no hex number.
 
     Crude on purpose: a name containing one of the words as a whole word is
-    refused too, which is the safe side to be wrong on.
+    refused too, which is the safe side to be wrong on. A first line of
+    defence for a demo, not a security boundary.
     """
-    return not WRITE_WORDS.search(query)
+    return bool(READ_START.match(query)) and not WRITE_WORDS.search(query) and not HEX_NUMBER.search(query)
 
 
 def one_line(text: str) -> str:
@@ -142,8 +155,9 @@ def build_tools(graph) -> list[BaseTool]:
     def run_cypher(query: str) -> str:
         """Run one read-only Cypher query on the graph and return the rows as JSON, at most 50."""
         if not is_read_only(query):
-            return "refused\nOnly read-only queries are allowed: no CREATE, MERGE, SET, DELETE, DETACH, " \
-                   "REMOVE, DROP, LOAD, CALL or FOREACH."
+            return "refused\nOnly read-only queries are allowed: start with MATCH, OPTIONAL MATCH, WITH, " \
+                   "UNWIND, RETURN or SHOW, and use no CREATE, MERGE, SET, DELETE, DETACH, REMOVE, DROP, " \
+                   "LOAD, CALL, FOREACH or admin command, and no hex numbers."
         try:
             rows = graph.query(query, {})
         except Exception as error:  # bad Cypher: give the error back so the model can fix its query
@@ -219,6 +233,7 @@ def show_plain(settings: Settings, question: str, plain: PlainRag | None) -> Pla
 def main() -> int:
     settings = load_settings()
     chat = GraphChat(settings)
+    require_loaded_graph(chat.graph)
     [row] = chat.graph.query("MATCH (m:MP) OPTIONAL MATCH (m)-[r:STUDIED_AT|WORKED_AT|COUNCILLOR_ON|HELD_POST]->() "
                              "RETURN count(DISTINCT m) AS mps, count(r) AS facts")
     print(f"[chat] graph: {row['mps']} MPs, {row['facts']} extracted facts. Commands: /plain <question>, /quit",

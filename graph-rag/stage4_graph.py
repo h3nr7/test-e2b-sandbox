@@ -106,9 +106,14 @@ def is_not_council(type_: str, target: str) -> bool:
 
 
 def text_spelling(target: str, text: str | None) -> str:
-    """The target as the text spells it, found ignoring case; else the target unchanged (rule 5)."""
-    match = re.search(re.escape(target), text, re.IGNORECASE) if text else None
-    return match.group() if match else target
+    """The target as the text spells it, found ignoring case; else the target unchanged (rule 5).
+
+    Only a whole name counts ("Ford", not the end of "Oxford"); of several, the
+    first that starts with a capital or a digit, else the first.
+    """
+    pattern = rf"(?<!\w){re.escape(target)}(?!\w)"
+    found = [m.group() for m in re.finditer(pattern, text or "", re.IGNORECASE)]
+    return next((s for s in found if s[0].isupper() or s[0].isdigit()), found[0] if found else target)
 
 
 def clean(records: list[dict], members: list[Member], chunk_texts: dict[str, str] | None = None) -> dict:

@@ -98,3 +98,10 @@ def connect_graph(settings: Settings) -> MemgraphLangChain:
     except Exception:
         fail(f"Memgraph is not reachable at {settings.memgraph_url}: run `docker compose up -d` in graph-rag/")
     return graph
+
+
+def require_loaded_graph(graph) -> None:
+    """Stop with an error naming stage 4 if the graph holds no MPs (Memgraph is up but nothing was loaded)."""
+    [row] = graph.query("MATCH (m:MP) RETURN count(m) AS mps")
+    if not row["mps"]:
+        fail("the graph is empty: run `uv run stage4_graph.py` first")
