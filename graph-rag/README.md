@@ -6,7 +6,8 @@ Wikipedia articles, and a terminal chat that answers questions by querying that 
 text-search RAG is built alongside, so the two can be compared on the same questions.
 
 Each step is its own stage and leaves a file you can open, so you can see how text turns into a
-graph. It is a learning demo, not something to keep. It shares no code with the other spikes.
+graph. Each stage has its own README; this one is the summary and the index. It's a learning
+demo, not something to keep, and shares no code with the other spikes.
 
 ## GraphRAG in a paragraph
 
@@ -14,15 +15,45 @@ Plain RAG (retrieval-augmented generation) cuts documents into chunks, turns eac
 embedding (a list of numbers that captures its meaning), and for each question finds the few
 chunks whose embeddings are closest to the question's. A model then answers from those chunks.
 That works well when the answer sits in one or two passages. It fails when the answer is spread
-across many documents ("which MPs studied at the LSE?" needs every MP's article) or needs counting
-or joining facts. GraphRAG reads the documents once, ahead of time, and pulls out facts as
-nodes and edges (`Rachel Reeves -STUDIED_AT-> London School of Economics`). Those go into a graph
-database. At question time the model writes a query against the graph instead of reading
-passages. So it can list, count and follow links across all the documents at once. The price is
-an extraction step that can be wrong, and a graph that only holds the kinds of facts you chose to
-extract.
+across many documents ("which MPs studied at the LSE?" needs every MP's article), or needs
+counting or joining facts.
 
-## The pipeline
+GraphRAG reads the documents once, ahead of time, and pulls out facts as nodes and edges
+(`Rachel Reeves -STUDIED_AT-> London School of Economics`). Those go into a graph database. At
+question time the model writes a query against the graph instead of reading passages, so it can
+list, count and follow links across all the documents at once. The price is an extraction step
+that can be wrong, and a graph that only holds the kinds of facts you chose to extract.
+
+## The stages
+
+| Stage | README | Script | Makes | Model calls |
+|---|---|---|---|---|
+| 1 | [Fetch the Wikipedia articles](STAGE1_README.md) | `stage1_fetch.py` | `data/wiki/<member_id>.txt` | none |
+| 2 | [Cut the articles into chunks](STAGE2_README.md) | `stage2_chunk.py` | `data/chunks.jsonl` | none |
+| 3 | [Extract facts with LLMGraphTransformer](STAGE3_README.md) | `stage3_extract.py` | `data/extracted/<member_id>.json` | one per chunk |
+| 4 | [Clean the facts and load them into Memgraph](STAGE4_README.md) | `stage4_graph.py` | `data/graph.json`, the Memgraph graph | none |
+| 5 | [Embed the chunks for plain search](STAGE5_README.md) | `stage5_index.py`, `plain_rag.py` | `data/index.npz` | embeddings; one per question |
+| 6 | [Chat with the graph](STAGE6_README.md) | `stage6_chat.py` | answers in the terminal | 2 to 8 per message |
+| 7 | [Compare the graph with plain search](STAGE7_README.md) | `stage7_compare.py` | `data/compare.md` | per question, both routes |
+
+Each stage README says what the stage does, why, what to look at, what it costs, and what it
+showed on the full run of 650 MPs. Some also explain an idea in depth:
+
+- **Stage 3:** the kinds of mistake the model makes when it extracts facts, what to use now that
+  `LLMGraphTransformer` is sunset, and whether TypeSafe Jev could do the job.
+- **Stage 4:** what Memgraph is and where it sits, how it uses memory and keeps its state, the
+  graph's schema, the cleaning rules, and how to run Memgraph Lab.
+- **Stage 5:** what an embedding model is, why it's a similarity search and not a lookup,
+  alternatives to OpenAI, and keeping the vectors in a database (Memgraph or Chroma) instead of a
+  file.
+
+The comparison of storage choices across the whole spike (Memgraph, Neo4j, Postgres, Chroma, a
+file) is in [Choosing where the data lives](#choosing-where-the-data-lives), below.
+- **Stage 6:** one question traced through both routes, what you can ask, and ways to combine the
+  routes.
+- **Stage 7:** the results, harder questions, and the pros and cons of each route.
+
+## How the pieces fit
 
 ```mermaid
 flowchart LR
@@ -58,9 +89,20 @@ flowchart LR
     plain -->|"7 compare"| compare
 ```
 
-Stages 1 to 4 build the graph. Stage 5 builds the plain-search index from the same chunks.
-Stage 6 is the chat. Stage 7 asks both systems the same questions and writes the answers side by
-side.
+After stage 2 there are two separate routes that never call each other:
+
+- **The graph route (stages 3, 4 and 6)** uses `gpt-5.4-mini` to extract facts, stores them in
+  Memgraph, and has `gpt-5.4-mini` write Cypher against them at question time.
+- **The plain-search route (stage 5)** uses `text-embedding-3-small` to embed the chunks, finds
+  the 8 closest to the question with numpy, and has `gpt-5.4-mini` answer from them.
+
+| | Graph route | Plain-search route |
+|---|---|---|
+| `gpt-5.4-mini` | Yes: extracts facts, writes Cypher, answers | Yes: answers |
+| `text-embedding-3-small` | No | Yes |
+| Memgraph | Yes | No |
+
+They meet only in the chat's `/plain` command and in stage 7, which asks both the same questions.
 
 ## Setup
 
@@ -68,9 +110,8 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/) and Docker.
 
 1. Keys go in the repo root's `.env` (one level above this folder), shared with the other spikes.
    This spike needs only `OPENAI_API_KEY`. Optional: `OPENAI_MODEL` (default `gpt-5.4-mini`),
-   `MEMGRAPH_URL` (default `bolt://localhost:7687`), and `WIKI_CONTACT`, an email or URL that
-   stage 1 adds to its User-Agent so Wikipedia allows faster fetching. Nothing is sent to
-   Wikipedia about you unless you set `WIKI_CONTACT` yourself.
+   `MEMGRAPH_URL` (default `bolt://localhost:7687`), and `WIKI_CONTACT` (see
+   [stage 1](STAGE1_README.md#cost)).
 2. Start Memgraph and Memgraph Lab:
 
    ```
@@ -79,342 +120,140 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/) and Docker.
    ```
 
    Memgraph listens on `bolt://localhost:7687`. Lab, a browser UI where you can type Cypher and
-   see the graph drawn, is at http://localhost:3000; it is set up to connect to the Memgraph
-   container. `docker compose down` stops both; the data stays in a Docker volume.
+   see the graph drawn, is at http://localhost:3000. Both are bound to 127.0.0.1 only.
+   `docker compose down` stops them; the data stays in a Docker volume.
 
-Every command below runs from `graph-rag/`. Each stage prints what it made. If something it needs
-is missing, it stops with one `[error]` line that names the stage to run first.
+Every command runs from `graph-rag/`. Each stage prints what it made. If something it needs is
+missing, it stops with one `[error]` line that names the stage to run first.
 
-## The stages
+## Quick start
 
 To try it small, use `--limit 20` on stages 1 and 3. Every later stage uses whatever the earlier
 ones produced.
 
-### Stage 1: fetch
-
 ```
 uv run stage1_fetch.py --limit 20
-```
-
-**What it does.** For each MP in `data/house.json`, it asks Wikipedia's API for the article as
-plain text and saves it as `data/wiki/<member_id>.txt`. It skips MPs whose file already exists,
-so you can stop it and run it again. `--force` fetches again; after that, run stage 3 with
-`--force` too, because its saved files point at the old chunks.
-
-**Why.** The graph needs text to extract facts from. `house.json` only has each MP's party,
-constituency, gender and dates; the articles have their education, jobs, council seats and posts.
-
-**Look at.** `data/wiki/39.txt` (John Whittingdale, the first MP in `house.json`).
-
-**Cost.** No model calls. Wikipedia allows about 10 requests a minute from a client that gives
-no contact details, so the stage waits 6.2 s between requests: about 10 pages a minute, a bit
-over an hour for all 650. With `WIKI_CONTACT` set it waits 0.5 s instead. When Wikipedia
-answers HTTP 429 (too many requests), it waits as told and tries again.
-
-### Stage 2: chunk
-
-```
 uv run stage2_chunk.py
-```
-
-**What it does.** Cuts each article at line breaks into chunks of at most 4,000 characters. It
-drops everything from a "References", "External links", "See also", "Notes" or "Further reading"
-heading onwards. It writes `data/chunks.jsonl`, one JSON object per chunk:
-`{"id": "39:0", "member_id": 39, "name": "John Whittingdale", "text": "..."}`. The id is
-`<member_id>:<chunk number>`.
-
-**Why.** A model reads a chunk better than a whole article, and plain search needs passages of a
-size it can compare. Both systems use these same chunks, so the comparison is fair. Every graph
-edge later records the id of the chunk it came from.
-
-**Look at.** `head -c 1500 data/chunks.jsonl`.
-
-**Cost.** Under a second. All 650 articles made 1,386 chunks, about 2,900 characters each.
-
-### Stage 3: extract
-
-```
 uv run stage3_extract.py --limit 20
-```
-
-**What it does.** Sends each chunk to LangChain's `LLMGraphTransformer`. The transformer asks the
-model to return nodes and relationships, limited here to four kinds: `STUDIED_AT` a place of
-study, `WORKED_AT` an employer, `COUNCILLOR_ON` a local council, and `HELD_POST` a post. Each
-can carry a `start_year` and `end_year`. The chunk is prefixed with `Article subject: <MP name>`,
-and the instructions say to extract only facts about that MP. The result is saved, unfiltered, as
-`data/extracted/<member_id>.json`. Up to 8 chunks are sent at once. An MP's file is written only
-when all their chunks succeeded; a re-run retries only the missing ones.
-
-**Why.** This is the step that turns text into a graph. The output is saved raw on purpose, so
-you can see what the model got wrong before stage 4 cleans it.
-
-**Look at.** `data/extracted/163.json` (Stephen Timms). Look at the `target` spellings and
-`target_type`. In other MPs' files, look for relationships whose `source` is someone else, or
-whose target is a constituency: stage 4 removes those.
-
-**Cost.** One model call per chunk. A run on 116 MPs took about 96 seconds; three MPs take
-about 4 seconds. All 650 are 1,386 calls: five to ten minutes.
-
-### Stage 4: clean and load the graph
-
-```
 uv run stage4_graph.py
-```
-
-**What it does.** Cleans the extracted relationships (see "What cleaning removes" below) and
-writes them to `data/graph.json` with a count for each rule. Then it **empties the Memgraph
-database** and loads all 650 MPs with their party and constituency from `house.json`, and the
-cleaned edges. `--no-load` stops after `graph.json`.
-
-**Why.** The model's output is messy: wrong subjects, constituencies read as posts, the same
-university spelt three ways. Cleaning it in code you can read keeps the graph honest.
-The load uses plain Cypher, not the connector's `add_graph_documents()`, because that drops the
-years and the source chunk.
-
-**Look at.** The printed counts. `data/graph.json`: its `stats` say how much each rule removed.
-Then open Lab and run the queries in "Try it in Memgraph Lab". To trace a fact back to its text,
-read an edge's `source` (say `163:0`) and run `grep '"id": "163:0"' data/chunks.jsonl`.
-
-**Cost.** No model calls. A few seconds.
-
-### Stage 5: index for plain search
-
-```
 uv run stage5_index.py
-```
-
-**What it does.** Embeds each chunk (`"<MP name>\n\n<chunk text>"`) with
-`text-embedding-3-small`, 100 chunks per request, scales each vector to length 1, and saves the
-chunk ids and vectors in `data/index.npz`. You can then try plain search on its own:
-
-```
-uv run plain_rag.py "Where did John Whittingdale study?"
-```
-
-That embeds the question, takes the 8 chunks with the highest cosine similarity (a numpy dot
-product; no vector database), and makes one model call that may answer only from those passages.
-
-**Why.** It is the baseline: ordinary RAG over the same chunks, so you can see what the graph
-adds and what it loses.
-
-**Look at.** The 8 hits `plain_rag.py` prints, with their scores, before the answer.
-
-**Cost.** One embedding request per 100 chunks: 855 chunks took about 5 seconds. Each
-`plain_rag.py` question is one embedding and one model call.
-
-### Stage 6: chat with the graph
-
-```
 uv run stage6_chat.py
-```
-
-**What it does.** A terminal chat. Each message goes to a LangGraph tool-calling loop (at most 8
-model turns per message) that has two tools:
-
-- `find_nodes(text)` finds nodes whose name contains the text, best connected first. The model
-  uses it to learn the exact names in the graph ("LSE" is stored as "London School of
-  Economics").
-- `run_cypher(query)` runs one read-only Cypher query and returns up to 50 rows. A query is
-  refused unless it starts with MATCH, OPTIONAL MATCH, WITH, UNWIND, RETURN or SHOW; it is also
-  refused if it holds a hexadecimal number or one of these words in any case, even right after a
-  number (`0SET`), but not inside a longer word (`offset`): CREATE, MERGE, SET, DELETE, DETACH,
-  REMOVE, DROP, LOAD, CALL, FOREACH, and Memgraph's ALTER, GRANT, REVOKE, DENY, TERMINATE,
-  STORAGE, RECOVER, FREE, ANALYZE, LOCK, UNLOCK, REGISTER. A word filter is a first line of
-  defence for a demo, not a security boundary; if anything ever gets through, stage 4 rebuilds
-  the graph. A database error goes back to the model as text, so it can fix its query.
-
-The system prompt holds the schema, some notes on Memgraph's Cypher, and the rules: look names
-up first, answer only from query results, never from memory, and say so when the graph has
-nothing. Every lookup is printed before the answer. The chat remembers the conversation, so
-follow-up questions work. `/plain <question>` answers with plain search instead, and `/quit`
-ends. Piped input works too, one message per line.
-
-A real session (from an earlier run with 269 articles loaded; with all 650 the first answer has
-30 names):
-
-```
-$ printf '%s\n' "which MPs studied at the London School of Economics?" "and which of them are Labour?" "/quit" | uv run stage6_chat.py
-[chat] graph: 650 MPs, 3200 extracted facts. Commands: /plain <question>, /quit
-> which MPs studied at the London School of Economics?
-[tool] find_nodes: London School of Economics
-       -> 1 node
-[tool] run_cypher: MATCH (m:MP)-[:STUDIED_AT]->(p:PlaceOfStudy {name:'London School of Economics'}) RETURN DISTINCT m.name AS mp ORDER BY mp
-       -> 12 rows
-[chat] The graph shows these MPs studied at **London School of Economics**:
-- Anneliese Dodds
-- Dan Carden
-...
-- Yvette Cooper
-
-Fact used: `STUDIED_AT London School of Economics`.
-> and which of them are Labour?
-[tool] run_cypher: MATCH (m:MP)-[:STUDIED_AT]->(p:PlaceOfStudy {name:'London School of Economics'})-[:<--?]-(x) RETURN 1
-       -> error: {neo4j_code: Memgraph.ClientError.MemgraphError.MemgraphError} {message: Invalid query. ...
-[tool] run_cypher: MATCH (m:MP)-[:STUDIED_AT]->(:PlaceOfStudy {name:'London School of Economics'}), (m)-[:MEMBER_OF]->(party:Party {name:'Labour'}) RETURN DISTINCT m.name AS mp ORDER BY mp
-       -> 7 rows
-[chat] Of the MPs who studied at the London School of Economics, these are Labour:
-- Dan Carden
-...
-```
-
-The second question shows two things: the model wrote a broken query, read the error and fixed
-it; and it answered from a new query, using the first question as context.
-
-**Look at.** The `[tool]` lines. The Cypher is the whole story of how the graph was walked; copy
-it into Lab to see the same result drawn.
-
-**Cost.** Two to eight model calls per message, usually three (`find_nodes`, `run_cypher`, the
-answer). A few seconds each.
-
-### Stage 7: compare
-
-```
 uv run stage7_compare.py
 ```
 
-**What it does.** Reads `questions.txt` (one question per line; blank lines and `#` lines are
-skipped). Each question goes through the graph chat, with a fresh conversation each, and through
-plain search. It prints both and writes `data/compare.md`: for each question, the graph's
-lookups, the graph's answer, the chunks plain search used and the plain answer. Nothing is
-scored; you read it.
+## What we found
 
-**Why.** To see, on the same questions, where a graph helps and where it does not.
+On all 650 MPs (details in [stage 7](STAGE7_README.md)):
 
-**Look at.** `data/compare.md`.
+- **The graph wins when the answer is spread over many articles.** "Which MPs studied at the
+  LSE?": 30 from the graph, 2 from plain search. "How many studied at King's College London?":
+  21 against "one".
+- **Plain search wins on reasons and stories.** "Why was Diane Abbott suspended?" isn't stored as
+  an edge, so the graph can't answer it.
+- **When the graph is wrong, it doesn't look wrong.** A mistake made at extraction or in the
+  Cypher comes back as a clean, confident list. When plain search misses, it usually says the
+  passages don't say.
+- **Harder questions widen the gap and the risk.** Ranking, grouping and hops through a shared
+  node are out of plain search's reach entirely, but they're also where the graph's query and
+  naming slips multiply.
 
-**Cost.** 8 questions took about 30 seconds: per question one embedding and one model call for
-plain search, and two to eight model calls for the graph.
+## Choosing where the data lives
 
-## The graph
+The spike keeps the graph in Memgraph and the vectors in a numpy file. This section compares
+those choices with the alternatives in general. The details for this spike are in
+[stage 4](STAGE4_README.md#memory-and-state-how-memgraph-holds-the-graph) (Memgraph's memory and
+state) and [stage 5](STAGE5_README.md#keeping-the-vectors-in-a-database) (vectors in a database,
+Memgraph's vector index, Chroma).
 
-| Label | Properties | From |
+### A map of the options
+
+Two things decide a storage choice: what kind of data it is, and how heavy a tool you need.
+
+| | In-process: a library or file | Server, data in RAM | Server, data on disk |
+|---|---|---|---|
+| **Vectors** | `.npz` + numpy, Chroma (embedded) | Chroma server | pgvector, Qdrant |
+| **Graph** | networkx (a Python graph library) | Memgraph | Neo4j |
+| **Tables** | SQLite | | Postgres |
+
+Moving **along a row** is the same kind of data in a heavier tool: `.npz` → Chroma → pgvector,
+networkx → Memgraph → Neo4j, SQLite → Postgres. Moving **down a column**, towards Postgres, is a
+different kind of change: from a specialist database to one general database that does
+everything adequately.
+
+So "Chroma → Postgres is like Memgraph → Neo4j" is only partly true:
+
+- **The same:** both moves go from data held in memory to data on disk with a cache, so both cope
+  with data larger than RAM.
+- **Different:** Chroma → Postgres also goes from a specialist to a general database, and usually
+  from an embedded library to a server. Memgraph and Neo4j are both graph servers, so neither
+  step happens. The closer match for Chroma → Postgres is **SQLite → Postgres**.
+- **Different reasons to move:** Chroma → Postgres is usually about consolidation (vectors in the
+  same database, transactions and backups as the rest of your data). Memgraph → Neo4j is usually
+  about data larger than RAM, or Neo4j's ecosystem. It isn't about speed: for a graph that fits
+  in memory, Memgraph is typically the faster of the two.
+
+### When Memgraph stops being the right choice
+
+Mainly when the data no longer fits comfortably in one machine's RAM. Below that, the reasons to
+change are workload and operations, not scale.
+
+1. **Data outgrows RAM.** Memgraph holds the whole graph and its indexes in memory. Tens of GB is
+   easy; hundreds of GB needs large, expensive machines; data that grows without a ceiling hits
+   the wall eventually. Neo4j and Postgres store data on disk and cache the frequently used part,
+   so a graph much larger than RAM still works, more slowly for the uncached parts.
+2. **Restarts take too long.** Memgraph rebuilds memory from disk on every start, so recovery time
+   grows with the data. Disk-based databases are usable almost as soon as they start.
+3. **You need high availability.** Memgraph has replicas, but automatic failover is an Enterprise
+   feature, as is Neo4j's clustering. A managed service (Neo4j AuraDB, Memgraph Cloud, Postgres on
+   any cloud) may settle this. All three accept writes on one main server only, so heavy writes
+   alone aren't a reason to switch between them.
+4. **The workload isn't really graph-shaped.** If most queries are lookups, filters and joins over
+   tables, with relationships one or two hops deep, Postgres does it, pgvector handles the
+   embeddings, and recursive SQL or the Apache AGE extension (which adds Cypher) covers light graph
+   queries. Deep traversals over many hops are where Postgres slows down.
+5. **Ecosystem and team.** Neo4j has the most mature graph tools and the most people who know
+   Cypher. Postgres is what most teams already run, back up and monitor. Memgraph's strengths are
+   fast in-memory traversals and streaming input (for example from Kafka).
+
+| Signal | Memgraph | Neo4j | Postgres (with pgvector, maybe AGE) |
+|---|---|---|---|
+| Graph fits in RAM, fast traversals needed | Best fit | Fine | Weak for deep traversals |
+| Graph much larger than RAM | Hits its limit | Built for it | Built for it |
+| Mostly tables, shallow relationships, vectors | Overkill | Overkill | Best fit |
+| Streaming updates, real-time graph analysis | Strong | Fine | Weak |
+| Ecosystem, tools, available skills | Smaller | Largest for graphs | Largest overall |
+| Restart time with large data | Grows with size | Quick | Quick |
+
+### Where the state lives
+
+| Option | State | Running several copies of the app |
 |---|---|---|
-| `MP` | `id` (Parliament member ID), `name`, `gender`, `born`, `member_since` (dates as `"YYYY-MM-DD"` strings) | `house.json`, all 650 |
-| `Party` | `name` | `house.json` |
-| `Constituency` | `name` | `house.json` |
-| `PlaceOfStudy` | `name` | Wikipedia, extracted |
-| `Employer` | `name` | Wikipedia, extracted |
-| `Council` | `name` | Wikipedia, extracted |
-| `Post` | `name` | Wikipedia, extracted |
+| `.npz` | A read-only file | Easiest: bake the file into the image, and every copy is stateless and identical. An update means a redeploy |
+| Chroma, embedded | A local folder used by one process | Each copy has its own folder, and writes don't sync. For several copies, run Chroma's server, which then holds the state |
+| Memgraph | One server with a volume | The app copies are stateless clients of one stateful database. Scaling Memgraph itself means replication |
 
-| Relationship | Properties |
-|---|---|
-| `(MP)-[:MEMBER_OF]->(Party)` | none |
-| `(MP)-[:REPRESENTS]->(Constituency)` | none |
-| `(MP)-[:STUDIED_AT]->(PlaceOfStudy)` | `source`, `start_year`, `end_year` |
-| `(MP)-[:WORKED_AT]->(Employer)` | `source`, `start_year`, `end_year` |
-| `(MP)-[:COUNCILLOR_ON]->(Council)` | `source`, `start_year`, `end_year` |
-| `(MP)-[:HELD_POST]->(Post)` | `source`, `start_year`, `end_year` |
+That's the usual production shape: stateless app containers in front of a stateful database with
+a volume and backups, or a managed service. For read-only data that changes only when you
+rebuild it, like this spike's index, a file baked into the image is the simplest deployment of
+all.
 
-`source` is the chunk the fact came from (`"<member_id>:<n>"`). Years are four-digit strings, and
-absent when the text did not give them. Every MP has a party and a constituency; only MPs whose
-article went through stage 3 have the other four kinds of edge. Colleges are separate nodes from
-their universities ("Balliol College, Oxford" and "University of Oxford"), and one council can
-appear under two names ("Leeds City Council" and "City of Leeds Council"). That is why the chat
-searches names with `find_nodes` before it queries.
+### For this project
 
-## Try it in Memgraph Lab
+The spike's graph uses 111 MiB. A much bigger version, with every MP since 1801, every article
+chunked, years of news per member and vectors on every chunk, is millions of chunks: roughly 15 to
+20 GB by the stage 5 estimate, which fits on one ordinary server. Memgraph wouldn't be the
+bottleneck.
 
-Open http://localhost:3000, connect, and paste these into the query box. Queries that return
-nodes and edges are drawn as a graph. Memgraph's Cypher has no `shortestPath()`; a path is
-`-[*BFS ..4]-`, and the part in brackets after it can filter which edges the path may use.
+What's more likely to force a change is shape, not size. A real product would probably make
+**Postgres the source of truth** (members, articles, chunks and vectors, with backups and familiar
+tools) and treat the **graph as a derived index**, rebuilt from it the way stage 4 rebuilds
+Memgraph from `data/`. Because the graph can always be rebuilt, the choice of graph database
+matters less: moving from Memgraph to Neo4j means rewriting stage 4's load and the
+Memgraph-specific Cypher (`*BFS`, `vector_search`), not migrating data.
 
-One MP and everything they connect to (drawn as a graph):
-
-```cypher
-MATCH (m:MP {name: 'Stephen Timms'})-[r]->(x) RETURN m, r, x
-```
-
-The ten most common places of study:
-
-```cypher
-MATCH (m:MP)-[:STUDIED_AT]->(p:PlaceOfStudy)
-RETURN p.name AS place, count(DISTINCT m) AS mps ORDER BY mps DESC LIMIT 10
-```
-
-Who studied at the LSE, by party:
-
-```cypher
-MATCH (m:MP)-[:STUDIED_AT]->(:PlaceOfStudy {name: 'London School of Economics'})
-MATCH (m)-[:MEMBER_OF]->(party:Party)
-RETURN party.name AS party, collect(DISTINCT m.name) AS mps ORDER BY party
-```
-
-The shortest link between two MPs that is not their party (return `p` instead to see it drawn):
-
-```cypher
-MATCH p = (a:MP {name: 'John McDonnell'})-[*BFS ..4 (r, n | type(r) <> 'MEMBER_OF')]-(b:MP {name: 'Ed Davey'})
-RETURN [x IN nodes(p) | x.name] AS names, [r IN relationships(p) | type(r)] AS links
-```
-
-Councillors who later held a Treasury post (years are strings, so `toInteger` them to compare):
-
-```cypher
-MATCH (m:MP)-[c:COUNCILLOR_ON]->(council:Council), (m)-[h:HELD_POST]->(post:Post)
-WHERE post.name CONTAINS 'Treasury' AND toInteger(h.start_year) > toInteger(c.end_year)
-RETURN DISTINCT m.name AS mp, council.name AS council, c.end_year AS left_council,
-       post.name AS post, h.start_year AS from
-ORDER BY mp, from
-```
-
-## What cleaning removes, and why
-
-`LLMGraphTransformer` does what it is asked only roughly. Stage 4 fixes what it can, in this
-order, and counts each fix in `data/graph.json`. On all 650 articles: 5,883 raw relationships,
-5,354 kept.
-
-| Rule | Removed or changed (650 articles) | Why |
-|---|---|---|
-| The source must be the article's MP (ignoring case and titles such as Sir, Dame, Dr) | 17 | The model sometimes records facts about a spouse, a predecessor or a rival. |
-| Only the four relationship types | 0 | `strict_mode` already enforces this; the rule is a safety net. The node's label always follows from the type, whatever the model called it. |
-| No constituency as a post or council | 275 | The model reads "MP for East Ham" as a post, or as a council seat. |
-| A council must be named as one ("council" or "borough", not the Privy Council) | 137 | The model uses "councillor on" for any body an MP belonged to: all-party groups, the Shadow Cabinet, select committees. |
-| Restore the text's own spelling | (not counted) | The model title-cases names: "Bbc Radio London", "University Of Edinburgh". Each name is looked up as a whole name, ignoring case, in the chunk it came from (a capitalised match first), and the text's spelling is used. |
-| Merge names that differ only by case, punctuation, spacing or a leading "The", plus a short alias table ("Oxford University" becomes "University of Oxford") | 82 spellings merged | So one university is one node. |
-| Years cut to four digits; exact duplicates dropped | 100 duplicates | "June 2010" becomes "2010"; one fact found in two chunks becomes one edge. |
-
-What it cannot fix: facts the model got wrong but that look right. For example, Mary Creagh's
-article says she was "the PPS to the Chief Secretary to the Treasury"; the graph says she *held*
-the post of Chief Secretary to the Treasury. Some posts are still former constituencies
-("Manchester Gorton"), and a misspelt name cannot be found in the text to restore it ("Secretory
-Of State For Justice And Lord Chancellor" stays a node of its own).
-
-## What the comparison showed
-
-Run on 2026-12-06 with `gpt-5.4-mini` on all 650 MPs: 646 have extracted facts (four articles
-gave none) and plain search had 1,386 chunks. The full `data/compare.md` is not committed; run
-stage 7 to make your own. The graph's lists were checked against the article text: each of the
-30 MPs it names for question 1 has the LSE in their article.
-
-| # | Kind | Question | Graph | Plain search |
-|---|---|---|---|---|
-| 1 | Everyone with one connection | Which MPs studied at the London School of Economics? | 30 MPs, all supported by their articles | 2 of them (Ed Miliband, Matthew Pennycook) |
-| 2 | Everyone with one connection | Which MPs worked for UNISON? | 9 MPs | none (found only that Jeremy Corbyn is sponsored by UNISON) |
-| 3 | Counting | How many MPs studied at King's College London? | 21 | "one": Gareth Thomas |
-| 4 | Two connections | Which MPs both studied at the University of Leeds and were councillors on Leeds City Council? | 4 MPs | 1 of the 4 (Mark Sewards) |
-| 5 | Two connections | Which Labour MPs were councillors and later held a Treasury post? | partly: 20 MPs, but it did not check "later" (and said so), matched any post with "Treasury" in its name, and includes Mary Creagh's wrong post | partly: Stephen Timms, right, and no others |
-| 6 | Path | What links Yvette Cooper and Rachel Reeves? | right: both studied at the LSE | right, a different link: both held Treasury roles on Labour's front bench |
-| 7 | One MP's fact | Where did John Whittingdale study? | right | right |
-| 8 | Free text | Why was Diane Abbott suspended from the Labour Party in 2023? | said the graph does not hold it | right |
-
-The graph wins whenever the answer is spread over many articles. Plain search sees only 8
-passages out of 1,386, so to "How many MPs studied at King's College London?" it answered "one",
-the MP it happened to retrieve, while the graph counted 21 with `count(DISTINCT m)`. The gap
-grows with the data: on the first 269 MPs the same questions gave 12 and 10 where the full graph
-gives 30 and 21, and plain search found one or two both times. Plain search wins when the answer
-is a reason or a story: the graph has no edge for "suspended over a letter to *The Observer*",
-and the chat said so rather than guess.
-
-Question 5 shows the graph's weak side. Its answer is only as good as the extraction (Mary
-Creagh was PPS to the Chief Secretary to the Treasury, not the Chief Secretary), and it answered
-a looser question than the one asked: its Cypher has no year comparison, and it matched posts by
-the word "Treasury", which lets select committees in and leaves "Shadow Chancellor of the
-Exchequer" out. Because the Cypher is printed, these slips are easy to spot. The last Lab query
-above shows the stricter version.
-
-The answers vary from run to run, even at temperature 0, and the model often needs a second try
-at its Cypher: in this run question 5 took three failed queries before one that Memgraph
-accepted.
+In short: Memgraph until the graph won't fit in RAM, or until you need failover you can't get
+managed; Neo4j when the graph is bigger than RAM or you want its ecosystem; Postgres when the data
+is mostly tables and the graph is a feature, not the core.
 
 ## Left out on purpose
 
@@ -429,9 +268,10 @@ accepted.
 
 - `langchain-experimental`, where `LLMGraphTransformer` lives, was sunset upstream in May 2026
   and its repository is archived. Version 0.4.2 still works and is pinned; stage 3 prints a
-  deprecation warning.
+  deprecation warning. [Stage 3](STAGE3_README.md#llmgraphtransformer-is-sunset-what-to-use-instead)
+  covers the alternatives.
 - **Stage 4 empties whatever Memgraph database `MEMGRAPH_URL` points at** (`MATCH (n) DETACH
-  DELETE n`) before loading. Do not point it at a database you care about.
+  DELETE n`) before loading. Don't point it at a database you care about.
 
 ## Tests
 
@@ -444,6 +284,8 @@ Offline: no network, no keys, no database. The model, the embedder and the graph
 ## Files
 
 ```
+README.md            this summary and index
+STAGE1_README.md ... STAGE7_README.md   one README per stage
 docker-compose.yml   Memgraph and Memgraph Lab
 common.py            settings, paths, members, the graph connection
 agent.py             the tool-calling loop (copied from chat-jobs)
@@ -459,3 +301,5 @@ questions.txt        the questions for stage 7
 data/house.json      the 650 MPs (committed; everything else in data/ is generated and ignored)
 tests/
 ```
+
+Design and plan: `../docs/plans/2026-12-06-graph-rag-*.md`.
