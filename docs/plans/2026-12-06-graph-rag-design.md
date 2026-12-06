@@ -200,7 +200,7 @@ redoes it. Later stages use whatever the earlier ones produced.
   or "MP for ..." (the transformer sometimes reads "MP for East Ham" as a
   post or a council seat).
 - Keep a `COUNCILLOR_ON` only if the target's name contains the word
-  "council" and is not the Privy Council. Real output used this relationship
+  "council" or "borough" and is not the Privy Council. Real output used this relationship
   for any body an MP belonged to (all-party groups, the Shadow Cabinet).
 - Restore each name's spelling from its source chunk: the transformer
   title-cases names ("Bbc Radio London", "University Of Edinburgh"), so the
