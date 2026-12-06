@@ -101,16 +101,45 @@ def test_a_constituency_held_as_a_council_is_dropped():
     assert graph["stats"]["dropped_constituency_post"] == 2
 
 
-def test_a_committee_held_as_a_council_is_dropped():
+def test_a_councillor_seat_is_kept_only_on_a_council():
     graph = clean([record(
         rel("Public Administration And Constitutional Affairs Select Committee", type="COUNCILLOR_ON",
             target_type="Council"),
-        rel("Liaison committee", type="COUNCILLOR_ON", target_type="Council"),
-        rel("Essex County Council", type="COUNCILLOR_ON", target_type="Council"),
-        rel("Chair of the Liaison Committee", type="HELD_POST", target_type="Post"),  # a post may name one
+        rel("Privy Council", type="COUNCILLOR_ON", target_type="Council"),
+        rel("Privy Council Of The United Kingdom", type="COUNCILLOR_ON", target_type="Council"),
+        rel("House Of Commons", type="COUNCILLOR_ON", target_type="Council"),
+        rel("2012 Local Elections", type="COUNCILLOR_ON", target_type="Localcouncil"),
+        rel("Essex County Council", type="COUNCILLOR_ON", target_type="Localcouncil"),
+        rel("Leeds City council", type="COUNCILLOR_ON", target_type="Council"),
+        rel("London Borough Of Merton", type="COUNCILLOR_ON", target_type="Localcouncil"),  # a council by name
+        rel("Chair of the Liaison Committee", type="HELD_POST", target_type="Post"),  # only councils are checked
     )], MEMBERS)
-    assert targets(graph) == ["Essex County Council", "Chair of the Liaison Committee"]
-    assert graph["stats"]["dropped_constituency_post"] == 2
+    assert targets(graph) == ["Essex County Council", "Leeds City council", "London Borough Of Merton",
+                              "Chair of the Liaison Committee"]
+    assert graph["stats"]["dropped_not_council"] == 5
+    assert graph["stats"]["dropped_constituency_post"] == 0
+
+
+def test_spelling_is_restored_from_the_chunk_text():
+    texts = {
+        "163:0": "He worked for BBC Radio London and studied at the University of Edinburgh.",
+        "163:1": "He rejoined BBC Radio London in 1980.",
+    }
+    graph = clean([record(
+        rel("Bbc Radio London", type="WORKED_AT", start="1972"),
+        rel("University Of Edinburgh"),
+        rel("Bbc Radio London", type="WORKED_AT", start="1980", chunk="163:1"),  # looked up in its own chunk
+        rel("Ovum Ltd", type="WORKED_AT"),  # not in the text: kept as it came
+        rel("Bbc Radio London", type="WORKED_AT", start="1990", chunk="163:9"),  # no text for the chunk
+    )], MEMBERS, texts)
+    # the most frequent spelling, "BBC Radio London", then names the merged node
+    assert targets(graph) == ["BBC Radio London", "University of Edinburgh", "BBC Radio London", "Ovum Ltd",
+                              "BBC Radio London"]
+
+
+def test_without_chunk_texts_targets_stay_as_they_came():
+    graph = clean([record(rel("University Of Edinburgh"))], MEMBERS)
+    assert targets(graph) == ["University Of Edinburgh"]
 
 
 def test_spellings_of_one_name_are_merged_with_the_most_frequent_or_the_alias():
@@ -126,6 +155,21 @@ def test_spellings_of_one_name_are_merged_with_the_most_frequent_or_the_alias():
     assert targets(graph) == ["University of Oxford"] * 2 + ["Emmanuel College, Cambridge"] * 5
     # "Oxford University", "the University of Oxford", "Emmanuel college, Cambridge", "Emmanuel College Cambridge"
     assert graph["stats"]["merged_names"] == 4
+
+
+def test_aliases_cover_spellings_seen_in_real_output():
+    graph = clean([record(
+        rel("Treasury", type="WORKED_AT", start="2001"),
+        rel("HM Treasury", type="WORKED_AT", start="2005"),
+        rel("Department for Health", type="WORKED_AT", start="2010"),
+        rel("Department for Health & Social Care", type="WORKED_AT", start="2019"),
+        rel("Department For Health And Social Care", type="WORKED_AT", start="2020"),
+        rel("Cambridge", start="1980"),
+        rel("Lincoln College at the University of Oxford", start="1990"),
+    )], MEMBERS)
+    assert targets(graph) == ["HM Treasury", "HM Treasury", "Department of Health",
+                              "Department of Health and Social Care", "Department of Health and Social Care",
+                              "University of Cambridge", "Lincoln College, Oxford"]
 
 
 def test_aliases_stay_a_short_table_of_keys():
@@ -158,8 +202,9 @@ def test_edges_are_in_the_shared_format():
     assert graph["edges"] == [{"mp": 163, "type": "STUDIED_AT", "label": "PlaceOfStudy",
                                "target": "Emmanuel College, Cambridge",
                                "start_year": "1977", "end_year": "1978", "source": "163:0"}]
-    assert set(graph["stats"]) == {"raw", "kept", "dropped_other_source", "dropped_other_type",
-                                   "dropped_constituency_post", "dropped_duplicate", "merged_names"}
+    assert list(graph["stats"]) == ["raw", "kept", "dropped_other_source", "dropped_other_type",
+                                    "dropped_constituency_post", "dropped_not_council", "dropped_duplicate",
+                                    "merged_names"]
 
 
 # load
@@ -221,6 +266,7 @@ def test_main_no_load_writes_graph_json_without_touching_memgraph(tmp_path, monk
     (extracted / "163.json").write_text(json.dumps(raw))
     monkeypatch.setattr(stage4_graph, "EXTRACTED_DIR", extracted)
     monkeypatch.setattr(stage4_graph, "GRAPH_FILE", tmp_path / "graph.json")
+    monkeypatch.setattr(stage4_graph, "CHUNKS_FILE", tmp_path / "chunks.jsonl")  # missing: carry on without it
     monkeypatch.setattr(stage4_graph, "connect_graph", lambda settings: pytest.fail("connected"))
 
     stage4_graph.main(["--no-load"])
@@ -228,3 +274,17 @@ def test_main_no_load_writes_graph_json_without_touching_memgraph(tmp_path, monk
     assert targets(graph) == ["Brunel University"]
     assert graph["stats"]["dropped_other_source"] == 1
     assert "kept 1" in capsys.readouterr().out
+
+
+def test_main_restores_spelling_from_chunks_jsonl(tmp_path, monkeypatch):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "163.json").write_text(json.dumps(record(rel("University Of Edinburgh"))))
+    chunk = {"id": "163:0", "member_id": 163, "name": "Stephen Timms", "text": "Then the University of Edinburgh."}
+    (tmp_path / "chunks.jsonl").write_text(json.dumps(chunk) + "\n")
+    monkeypatch.setattr(stage4_graph, "EXTRACTED_DIR", extracted)
+    monkeypatch.setattr(stage4_graph, "GRAPH_FILE", tmp_path / "graph.json")
+    monkeypatch.setattr(stage4_graph, "CHUNKS_FILE", tmp_path / "chunks.jsonl")
+
+    stage4_graph.main(["--no-load"])
+    assert targets(json.loads((tmp_path / "graph.json").read_text())) == ["University of Edinburgh"]

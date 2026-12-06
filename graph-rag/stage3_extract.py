@@ -34,21 +34,25 @@ from common import EXTRACTED_DIR, load_members, load_settings, read_chunks
 IN_FLIGHT = 8  # chunks sent to the model at once
 PROGRESS_EVERY = 25  # members
 
-ALLOWED_NODES = ["Person", "PlaceOfStudy", "Employer", "Council", "Post"]
+ALLOWED_NODES = ["Person", "PlaceOfStudy", "Employer", "LocalCouncil", "Post"]
 ALLOWED_RELATIONSHIPS = [
     ("Person", "STUDIED_AT", "PlaceOfStudy"),
     ("Person", "WORKED_AT", "Employer"),
-    ("Person", "COUNCILLOR_ON", "Council"),
+    ("Person", "COUNCILLOR_ON", "LocalCouncil"),
     ("Person", "HELD_POST", "Post"),
 ]
 INSTRUCTIONS = """\
 Each text is part of a Wikipedia article about one UK Member of Parliament, \
 named on its first line after "Article subject:". Extract only relationships \
 whose source is that MP, and use exactly that name for the MP. Ignore facts \
-about anyone else. A constituency is not a Post. A parliamentary committee is \
-not a Council. Being an MP, or a member of a political party, is not a job: \
-do not record it as WORKED_AT or HELD_POST. Give start_year and end_year as \
-four-digit years when the text states them; leave them out otherwise."""
+about anyone else. A constituency is not a Post. COUNCILLOR_ON is only for an \
+elected seat on a local government council, such as Leeds City Council or the \
+London Borough of Newham; never use it for a parliamentary committee, the Privy \
+Council, the Cabinet, the House of Commons or a constituency. A seat on a select \
+committee is a HELD_POST. An honour, medal or award is not a Post. Being an \
+MP, or a member of a political party, is not a job: do not record it as \
+WORKED_AT or HELD_POST. Give start_year and end_year as four-digit years when \
+the text states them; leave them out otherwise."""
 
 
 def build_transformer(model: str) -> LLMGraphTransformer:

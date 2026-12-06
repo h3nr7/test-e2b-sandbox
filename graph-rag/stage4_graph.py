@@ -10,11 +10,15 @@ The cleaning rules, in order:
   1. drop a relationship whose source is not the article's MP;
   2. drop any type other than the four, and take the label from the type;
   3. drop a HELD_POST or COUNCILLOR_ON whose target is a constituency
-     ("MP for East Ham"), and a COUNCILLOR_ON whose target is a committee;
-  4. merge spellings of one name (case, punctuation, spaces, a leading
+     ("MP for East Ham");
+  4. drop a COUNCILLOR_ON whose target is not a council ("House of
+     Commons", "Privy Council", a select committee);
+  5. restore each target's spelling from its chunk's text ("Bbc" -> "BBC"),
+     when `data/chunks.jsonl` (stage 2) is there and the text holds it;
+  6. merge spellings of one name (case, punctuation, spaces, a leading
      "the", and the short ALIASES table);
-  5. reduce years to their first four digits, else null;
-  6. drop duplicates (same MP, type, target and years).
+  7. reduce years to their first four digits, else null;
+  8. drop duplicates (same MP, type, target and years).
 
     uv run stage4_graph.py [--no-load]
 """
@@ -26,7 +30,7 @@ import json
 import re
 from collections import Counter
 
-from common import EXTRACTED_DIR, GRAPH_FILE, Member, connect_graph, fail, load_members, load_settings
+from common import CHUNKS_FILE, EXTRACTED_DIR, GRAPH_FILE, Member, connect_graph, fail, load_members, load_settings
 
 # The four extracted relationship types and the label of the node each points at.
 LABEL_FOR_TYPE = {
@@ -41,13 +45,19 @@ LABELS = ["MP", "Party", "Constituency", *LABEL_FOR_TYPE.values()]
 # The display name also wins over other spellings of itself ("the University of Oxford").
 ALIASES = {
     "oxford university": "University of Oxford",
+    "oxford": "University of Oxford",
     "cambridge university": "University of Cambridge",
+    "cambridge": "University of Cambridge",
+    "lincoln college at the university of oxford": "Lincoln College, Oxford",
     "lse": "London School of Economics",
     "london school of economics and political science": "London School of Economics",
     "ucl": "University College London",
     "kcl": "King's College London",
     "british broadcasting corporation": "BBC",
-    "nhs": "National Health Service",
+    "treasury": "HM Treasury",
+    "department for health": "Department of Health",
+    "department for health and social care": "Department of Health and Social Care",
+    "department for health social care": "Department of Health and Social Care",  # "&" is dropped from keys
 }
 
 TITLE = re.compile(r"^(sir|dame|dr|mr|mrs|ms|lord) ")  # applied to a name key
@@ -76,24 +86,44 @@ def year(value) -> str | None:
     return match.group() if match else None
 
 
-def is_seat_or_committee(type_: str, target: str, constituencies: set[str]) -> bool:
-    """True for a post or council that is really a seat in the Commons or a committee (rule 3)."""
+def is_seat(type_: str, target: str, constituencies: set[str]) -> bool:
+    """True for a post or council that is really a seat in the Commons (rule 3)."""
     if type_ not in ("HELD_POST", "COUNCILLOR_ON"):
         return False
     key = name_key(target)
-    if key in constituencies or MP_FOR.match(key) or any(key.endswith(f" for {c}") for c in constituencies):
-        return True
-    return type_ == "COUNCILLOR_ON" and "committee" in key.split()
+    return key in constituencies or bool(MP_FOR.match(key)) or any(key.endswith(f" for {c}") for c in constituencies)
 
 
-def clean(records: list[dict], members: list[Member]) -> dict:
-    """Apply the cleaning rules to the raw stage 3 records; return the `graph.json` content."""
+def is_not_council(type_: str, target: str) -> bool:
+    """True for a COUNCILLOR_ON whose target is not a local council (rule 4).
+
+    A council is named as one: it has the word "council" or "borough"
+    ("London Borough of Newham"), and is not the Privy Council.
+    """
+    key = name_key(target)
+    named_as_council = bool({"council", "borough"} & set(key.split()))
+    return type_ == "COUNCILLOR_ON" and (not named_as_council or "privy council" in key)
+
+
+def text_spelling(target: str, text: str | None) -> str:
+    """The target as the text spells it, found ignoring case; else the target unchanged (rule 5)."""
+    match = re.search(re.escape(target), text, re.IGNORECASE) if text else None
+    return match.group() if match else target
+
+
+def clean(records: list[dict], members: list[Member], chunk_texts: dict[str, str] | None = None) -> dict:
+    """Apply the cleaning rules to the raw stage 3 records; return the `graph.json` content.
+
+    `chunk_texts` maps a chunk id to its text, for restoring spellings; without
+    it the targets keep the transformer's spelling.
+    """
     names = {m.id: person_key(m.name) for m in members}
     constituencies = {name_key(m.constituency) for m in members}
     stats = Counter(raw=0, kept=0, dropped_other_source=0, dropped_other_type=0,
-                    dropped_constituency_post=0, dropped_duplicate=0, merged_names=0)
+                    dropped_constituency_post=0, dropped_not_council=0, dropped_duplicate=0, merged_names=0)
+    chunk_texts = chunk_texts or {}
 
-    # Rules 1 to 3: filter the raw relationships.
+    # Rules 1 to 5: filter the raw relationships, then take each target's spelling from its text.
     kept = []
     for record in records:
         mp = record["member_id"]
@@ -105,14 +135,17 @@ def clean(records: list[dict], members: list[Member]) -> dict:
                 stats["dropped_other_source"] += 1
             elif type_ not in LABEL_FOR_TYPE or not name_key(target):
                 stats["dropped_other_type"] += 1  # an unknown type, or no target at all
-            elif is_seat_or_committee(type_, target, constituencies):
+            elif is_seat(type_, target, constituencies):
                 stats["dropped_constituency_post"] += 1
+            elif is_not_council(type_, target):
+                stats["dropped_not_council"] += 1
             else:
+                target = text_spelling(target, chunk_texts.get(rel.get("chunk")))
                 kept.append({"mp": mp, "type": type_, "label": LABEL_FOR_TYPE[type_], "target": target,
                              "start_year": rel.get("start_year"), "end_year": rel.get("end_year"),
                              "source": rel.get("chunk")})
 
-    # Rule 4: one node per (label, key); its name is the alias, else the most frequent spelling.
+    # Rule 6: one node per (label, key); its name is the alias, else the most frequent spelling.
     def node(edge: dict) -> tuple[str, str]:
         key = name_key(edge["target"])
         return edge["label"], name_key(ALIASES.get(key, key))
@@ -125,7 +158,7 @@ def clean(records: list[dict], members: list[Member]) -> dict:
         display[label, key] = CANONICAL.get(key) or counts.most_common(1)[0][0]
         stats["merged_names"] += sum(1 for spelling in counts if spelling != display[label, key])
 
-    # Rules 5 and 6: years, then duplicates.
+    # Rules 7 and 8: years, then duplicates.
     edges, seen = [], set()
     for edge in kept:
         edge["target"] = display[node(edge)]
@@ -202,13 +235,20 @@ def main(argv: list[str] | None = None) -> None:
         fail("no files in data/extracted/: run `uv run stage3_extract.py` first")
     records = [json.loads(path.read_text()) for path in files]
     members = load_members()
+    chunk_texts = {}  # optional: without chunks.jsonl the transformer's spellings are kept
+    if CHUNKS_FILE.exists():
+        with CHUNKS_FILE.open() as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        chunk_texts = {row["id"]: row["text"] for row in rows}
 
-    result = clean(records, members)
+    result = clean(records, members, chunk_texts)
     GRAPH_FILE.write_text(json.dumps(result, indent=1, ensure_ascii=False))
     stats = result["stats"]
     print(f"{len(records)} members, {stats['raw']} raw relationships -> kept {stats['kept']} in data/{GRAPH_FILE.name}",
           flush=True)
     print("  " + ", ".join(f"{name} {n}" for name, n in stats.items() if name not in ("raw", "kept")), flush=True)
+    if not chunk_texts:
+        print(f"  no data/{CHUNKS_FILE.name}: names keep the transformer's spelling", flush=True)
     if args.no_load:
         return
 

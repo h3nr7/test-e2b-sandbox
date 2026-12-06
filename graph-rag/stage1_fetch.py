@@ -89,7 +89,7 @@ def main() -> None:
     pause = FAST_PAUSE if settings.wiki_contact else SLOW_PAUSE
     members = load_members(args.limit)
     WIKI_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"fetching up to {len(members)} articles, {pause} s apart")
+    print(f"fetching up to {len(members)} articles, {pause} s apart", flush=True)
 
     fetched = skipped = missing = 0
     requested = False  # pause only between requests, not before the first
@@ -98,7 +98,7 @@ def main() -> None:
         if path.exists() and not args.force:
             skipped += 1
         elif not member.wikipedia:
-            print(f"[missing] {member.name}: no Wikipedia title in house.json")
+            print(f"[missing] {member.name}: no Wikipedia title in house.json", flush=True)
             missing += 1
         else:
             if requested:
@@ -109,16 +109,16 @@ def main() -> None:
             except urllib.error.URLError as err:
                 fail(f"Wikipedia request failed for {member.wikipedia!r}: {err}")
             if text is None:
-                print(f"[missing] {member.name}: no text for {member.wikipedia!r}")
+                print(f"[missing] {member.name}: no text for {member.wikipedia!r}", flush=True)
                 missing += 1
             else:
                 path.write_text(text)
                 fetched += 1
         if i % 25 == 0:
-            print(f"  {i}/{len(members)} members: fetched {fetched}, skipped {skipped}, missing {missing}")
+            print(f"  {i}/{len(members)} members: fetched {fetched}, skipped {skipped}, missing {missing}", flush=True)
 
     note = " (nothing new to fetch: all already in data/wiki/)" if skipped == len(members) else ""
-    print(f"fetched {fetched}, skipped {skipped}, missing {missing}{note}")
+    print(f"fetched {fetched}, skipped {skipped}, missing {missing}{note}", flush=True)
 
 
 if __name__ == "__main__":

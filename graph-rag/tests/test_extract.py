@@ -9,7 +9,7 @@ from langchain_core.documents import Document
 
 import stage3_extract
 from common import Settings
-from stage3_extract import build_transformer, to_document, to_record
+from stage3_extract import INSTRUCTIONS, build_transformer, to_document, to_record
 
 
 def rel(source, rel_type, target, target_type, **properties):
@@ -28,14 +28,22 @@ def graph_doc(*relationships):
 def test_build_transformer_is_limited_to_the_fixed_set(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")  # constructing the client makes no call
     transformer = build_transformer("gpt-5.4-mini")
-    assert transformer.allowed_nodes == ["Person", "PlaceOfStudy", "Employer", "Council", "Post"]
+    assert transformer.allowed_nodes == ["Person", "PlaceOfStudy", "Employer", "LocalCouncil", "Post"]
     assert transformer.allowed_relationships == [
         ("Person", "STUDIED_AT", "PlaceOfStudy"),
         ("Person", "WORKED_AT", "Employer"),
-        ("Person", "COUNCILLOR_ON", "Council"),
+        ("Person", "COUNCILLOR_ON", "LocalCouncil"),
         ("Person", "HELD_POST", "Post"),
     ]
     assert transformer.strict_mode is True
+
+
+def test_instructions_keep_councillor_on_for_local_councils():
+    assert "COUNCILLOR_ON is only for an elected seat on a local government council" in INSTRUCTIONS
+    assert "the Privy Council, the Cabinet, the House of Commons or a constituency" in INSTRUCTIONS
+    assert "A seat on a select committee is a HELD_POST." in INSTRUCTIONS
+    assert "An honour, medal or award is not a Post." in INSTRUCTIONS
+    assert "A parliamentary committee is not a Council." not in " ".join(INSTRUCTIONS.split())
 
 
 def test_to_document_puts_the_name_first():
