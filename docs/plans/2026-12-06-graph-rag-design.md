@@ -196,8 +196,16 @@ redoes it. Later stages use whatever the earlier ones produced.
   without case and without titles such as Sir, Dame, Dr).
 - Keep only the four relationship types; the target's label follows from the
   type, whatever the transformer called it.
-- Drop a `HELD_POST` whose target is a constituency name (the transformer
-  sometimes reads "MP for East Ham" as a post).
+- Drop a `HELD_POST` or `COUNCILLOR_ON` whose target is a constituency name
+  or "MP for ..." (the transformer sometimes reads "MP for East Ham" as a
+  post or a council seat).
+- Keep a `COUNCILLOR_ON` only if the target's name contains the word
+  "council" and is not the Privy Council. Real output used this relationship
+  for any body an MP belonged to (all-party groups, the Shadow Cabinet).
+- Restore each name's spelling from its source chunk: the transformer
+  title-cases names ("Bbc Radio London", "University Of Edinburgh"), so the
+  name is looked up in the chunk it came from, ignoring case, and the text's
+  own spelling is used.
 - Merge names that differ only by case, punctuation, spacing or a leading
   "The", and apply a short hand-written alias table (e.g. "Oxford University"
   to "University of Oxford").
@@ -321,6 +329,11 @@ simple rules, scoring, a UI, the crawled news files.
 - Fetching defaults to Wikipedia's slow rate; `WIKI_CONTACT` speeds it up.
 - No builder-check review of this document: the user asked to go straight to
   building.
+- Amended after the first real run on 116 MPs (2026-12-06): the council node
+  type given to the transformer is `LocalCouncil` with a stricter
+  instruction, which cut wrong council seats from 43 to 7 on a 15-MP probe;
+  stage 4 gained the "must be a council" rule and the spelling restore above.
+  The graph label stays `Council`.
 
 ## How we know it works
 

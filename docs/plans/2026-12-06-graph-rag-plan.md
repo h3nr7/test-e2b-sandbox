@@ -71,7 +71,8 @@ Later tasks build against these exactly.
               "start_year": "1977", "end_year": "1978", "source": "163:0"}],
    "stats": {"raw": 0, "kept": 0, "dropped_other_source": 0,
              "dropped_other_type": 0, "dropped_constituency_post": 0,
-             "dropped_duplicate": 0, "merged_names": 0}}
+             "dropped_not_council": 0, "dropped_duplicate": 0,
+             "merged_names": 0}}
   ```
 - `data/index.npz`: numpy arrays `ids` (chunk ids, strings) and `vectors`
   (float32, one unit-length row per chunk, same order).
@@ -175,8 +176,10 @@ Memgraph compose file, and stages 1 and 2 working.
   `to_record(member_id, name, graph_documents, chunk_ids) -> dict`.
 
 **What it does:**
-- Transformer settings: `allowed_nodes=["Person", "PlaceOfStudy",
-  "Employer", "Council", "Post"]`; `allowed_relationships` as tuples
+- Transformer settings (amended after the first real run: the council node
+  type is `LocalCouncil`, with an instruction that `COUNCILLOR_ON` is only
+  for an elected seat on a local government council; originally `Council`):
+  `allowed_nodes=["Person", "PlaceOfStudy", "Employer", "Council", "Post"]`; `allowed_relationships` as tuples
   `("Person", "STUDIED_AT", "PlaceOfStudy")`, `("Person", "WORKED_AT",
   "Employer")`, `("Person", "COUNCILLOR_ON", "Council")`, `("Person",
   "HELD_POST", "Post")`; `relationship_properties=["start_year",
@@ -221,6 +224,11 @@ the whole graph into Memgraph.
   `name_key(name) -> str`.
 
 **What it does:**
+- Amended after the first real run: `clean(records, members,
+  chunk_texts=None)`; the constituency drop also covers `COUNCILLOR_ON`; a
+  `COUNCILLOR_ON` is kept only if its target contains the word "council" and
+  is not the Privy Council (`dropped_not_council`); names are re-spelt from
+  their source chunk before merging. See the design's cleaning rules.
 - `clean` applies the design's cleaning rules in this order: other-source
   drop (names compared casefolded, with a leading Sir, Dame, Dr, Mr, Mrs, Ms
   or Lord removed), other-type drop, constituency-post drop, name merging,
