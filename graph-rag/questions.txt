@@ -1,0 +1,24 @@
+# Questions for stage 7: one per line; blank lines and lines starting with # are skipped.
+# They cover the six kinds in the design. The names were checked against the graph with a direct
+# Cypher query when this file was written (about 270 MPs' articles loaded); answers to the listing
+# and counting questions grow as more articles are added.
+
+# 1. Everyone with one connection (graph should do better: the answer is spread over many articles)
+Which MPs studied at the London School of Economics?
+Which MPs worked for UNISON?
+
+# 2. Counting (graph should do better: plain search sees only 8 passages)
+How many MPs studied at King's College London?
+
+# 3. Two connections
+Which MPs both studied at the University of Leeds and were councillors on Leeds City Council?
+Which Labour MPs were councillors and later held a Treasury post?
+
+# 4. A path between two MPs (a link other than their party)
+What links Yvette Cooper and Rachel Reeves?
+
+# 5. A single MP's fact (both should manage)
+Where did John Whittingdale study?
+
+# 6. Free text the graph does not hold (plain search should do better)
+Why was Diane Abbott suspended from the Labour Party in 2023?
