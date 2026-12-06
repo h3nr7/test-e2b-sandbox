@@ -3,3 +3,5 @@ outputs/
 .venv/
 __pycache__/
 .claude/worktrees/
+graph-rag/data/*
+!graph-rag/data/house.json

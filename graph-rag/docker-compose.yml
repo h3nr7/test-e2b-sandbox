@@ -1,0 +1,24 @@
+# Memgraph (the graph database) and Memgraph Lab (a browser UI for it).
+#   docker compose up -d     start both
+#   docker compose down      stop both (the data stays in the volume)
+# Bolt for the stages: bolt://localhost:7687. Lab: http://localhost:3000.
+services:
+  memgraph:
+    image: memgraph/memgraph:3.14.0
+    ports:
+      - "7687:7687"
+    volumes:
+      - memgraph-data:/var/lib/memgraph
+
+  lab:
+    image: memgraph/lab:3.14.3
+    ports:
+      - "3000:3000"
+    depends_on:
+      - memgraph
+    environment:
+      QUICK_CONNECT_MG_HOST: memgraph
+      QUICK_CONNECT_MG_PORT: "7687"
+
+volumes:
+  memgraph-data:

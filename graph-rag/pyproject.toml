@@ -1,0 +1,22 @@
+[project]
+name = "graph-rag"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain-experimental==0.4.2",
+    "langchain-memgraph>=0.1.18",
+    "langchain-openai>=1.8.7",
+    "langgraph>=1.2.25",
+    "numpy>=2.5.5",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
