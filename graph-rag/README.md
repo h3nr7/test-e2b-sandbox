@@ -98,7 +98,8 @@ uv run stage1_fetch.py --limit 20
 
 **What it does.** For each MP in `data/house.json`, it asks Wikipedia's API for the article as
 plain text and saves it as `data/wiki/<member_id>.txt`. It skips MPs whose file already exists,
-so you can stop it and run it again. `--force` fetches again.
+so you can stop it and run it again. `--force` fetches again; after that, run stage 3 with
+`--force` too, because its saved files point at the old chunks.
 
 **Why.** The graph needs text to extract facts from. `house.json` only has each MP's party,
 constituency, gender and dates; the articles have their education, jobs, council seats and posts.
@@ -128,7 +129,7 @@ edge later records the id of the chunk it came from.
 
 **Look at.** `head -c 1500 data/chunks.jsonl`.
 
-**Cost.** Under a second. 269 articles made 855 chunks, about 3,200 characters each.
+**Cost.** Under a second. All 650 articles made 1,386 chunks, about 2,900 characters each.
 
 ### Stage 3: extract
 
@@ -152,7 +153,7 @@ you can see what the model got wrong before stage 4 cleans it.
 whose target is a constituency: stage 4 removes those.
 
 **Cost.** One model call per chunk. A run on 116 MPs took about 96 seconds; three MPs take
-about 4 seconds. All 650 should take roughly 10 minutes.
+about 4 seconds. All 650 are 1,386 calls: five to ten minutes.
 
 ### Stage 4: clean and load the graph
 
@@ -228,7 +229,8 @@ nothing. Every lookup is printed before the answer. The chat remembers the conve
 follow-up questions work. `/plain <question>` answers with plain search instead, and `/quit`
 ends. Piped input works too, one message per line.
 
-A real session (on the graph with 269 articles loaded):
+A real session (from an earlier run with 269 articles loaded; with all 650 the first answer has
+30 names):
 
 ```
 $ printf '%s\n' "which MPs studied at the London School of Economics?" "and which of them are Labour?" "/quit" | uv run stage6_chat.py
@@ -341,7 +343,7 @@ RETURN party.name AS party, collect(DISTINCT m.name) AS mps ORDER BY party
 The shortest link between two MPs that is not their party (return `p` instead to see it drawn):
 
 ```cypher
-MATCH p = (a:MP {name: 'Jon Trickett'})-[*BFS ..4 (r, n | type(r) <> 'MEMBER_OF')]-(b:MP {name: 'Hilary Benn'})
+MATCH p = (a:MP {name: 'John McDonnell'})-[*BFS ..4 (r, n | type(r) <> 'MEMBER_OF')]-(b:MP {name: 'Ed Davey'})
 RETURN [x IN nodes(p) | x.name] AS names, [r IN relationships(p) | type(r)] AS links
 ```
 
@@ -358,18 +360,18 @@ ORDER BY mp, from
 ## What cleaning removes, and why
 
 `LLMGraphTransformer` does what it is asked only roughly. Stage 4 fixes what it can, in this
-order, and counts each fix in `data/graph.json`. On 269 articles: 3,564 raw relationships, 3,201
-kept.
+order, and counts each fix in `data/graph.json`. On all 650 articles: 5,883 raw relationships,
+5,354 kept.
 
-| Rule | Removed or changed (269 articles) | Why |
+| Rule | Removed or changed (650 articles) | Why |
 |---|---|---|
 | The source must be the article's MP (ignoring case and titles such as Sir, Dame, Dr) | 17 | The model sometimes records facts about a spouse, a predecessor or a rival. |
 | Only the four relationship types | 0 | `strict_mode` already enforces this; the rule is a safety net. The node's label always follows from the type, whatever the model called it. |
-| No constituency as a post or council | 156 | The model reads "MP for East Ham" as a post, or as a council seat. |
-| A council must be named as one ("council" or "borough", not the Privy Council) | 96 | The model uses "councillor on" for any body an MP belonged to: all-party groups, the Shadow Cabinet, select committees. |
+| No constituency as a post or council | 275 | The model reads "MP for East Ham" as a post, or as a council seat. |
+| A council must be named as one ("council" or "borough", not the Privy Council) | 137 | The model uses "councillor on" for any body an MP belonged to: all-party groups, the Shadow Cabinet, select committees. |
 | Restore the text's own spelling | (not counted) | The model title-cases names: "Bbc Radio London", "University Of Edinburgh". Each name is looked up as a whole name, ignoring case, in the chunk it came from (a capitalised match first), and the text's spelling is used. |
-| Merge names that differ only by case, punctuation, spacing or a leading "The", plus a short alias table ("Oxford University" becomes "University of Oxford") | 61 spellings merged | So one university is one node. |
-| Years cut to four digits; exact duplicates dropped | 94 duplicates | "June 2010" becomes "2010"; one fact found in two chunks becomes one edge. |
+| Merge names that differ only by case, punctuation, spacing or a leading "The", plus a short alias table ("Oxford University" becomes "University of Oxford") | 82 spellings merged | So one university is one node. |
+| Years cut to four digits; exact duplicates dropped | 100 duplicates | "June 2010" becomes "2010"; one fact found in two chunks becomes one edge. |
 
 What it cannot fix: facts the model got wrong but that look right. For example, Mary Creagh's
 article says she was "the PPS to the Chief Secretary to the Treasury"; the graph says she *held*
@@ -379,35 +381,40 @@ Of State For Justice And Lord Chancellor" stays a node of its own).
 
 ## What the comparison showed
 
-Run on 2026-12-06 with `gpt-5.4-mini`, with the articles of the first 269 MPs in `house.json`
-order processed (855 chunks). The full `data/compare.md` is not committed; run stage 7 to make
-your own. "Right" means matching the article text and the graph's own facts, checked by hand.
+Run on 2026-12-06 with `gpt-5.4-mini` on all 650 MPs: 646 have extracted facts (four articles
+gave none) and plain search had 1,386 chunks. The full `data/compare.md` is not committed; run
+stage 7 to make your own. The graph's lists were checked against the article text: each of the
+30 MPs it names for question 1 has the LSE in their article.
 
 | # | Kind | Question | Graph | Plain search |
 |---|---|---|---|---|
-| 1 | Everyone with one connection | Which MPs studied at the London School of Economics? | right, 12 MPs | 2 of the 12 |
-| 2 | Everyone with one connection | Which MPs worked for UNISON? | right, 7 MPs | none (found only that Jeremy Corbyn is sponsored by UNISON) |
-| 3 | Counting | How many MPs studied at King's College London? | right, 10 | wrong: "only Gareth Thomas" |
-| 4 | Two connections | Which MPs both studied at the University of Leeds and were councillors on Leeds City Council? | right, 3 MPs | half: Jon Trickett, and Fabian Hamilton, who studied at York |
-| 5 | Two connections | Which Labour MPs were councillors and later held a Treasury post? | partly: 11 MPs, but it did not check "later", counted select committees as posts, included Mary Creagh's wrong post, and missed John McDonnell | partly: Stephen Timms and John McDonnell, both right, and no others |
-| 6 | Path | What links Yvette Cooper and Rachel Reeves? | right: both studied at the LSE | right, a different link: both Labour frontbenchers with Treasury roles |
+| 1 | Everyone with one connection | Which MPs studied at the London School of Economics? | 30 MPs, all supported by their articles | 2 of them (Ed Miliband, Matthew Pennycook) |
+| 2 | Everyone with one connection | Which MPs worked for UNISON? | 9 MPs | none (found only that Jeremy Corbyn is sponsored by UNISON) |
+| 3 | Counting | How many MPs studied at King's College London? | 21 | "one": Gareth Thomas |
+| 4 | Two connections | Which MPs both studied at the University of Leeds and were councillors on Leeds City Council? | 4 MPs | 1 of the 4 (Mark Sewards) |
+| 5 | Two connections | Which Labour MPs were councillors and later held a Treasury post? | partly: 20 MPs, but it did not check "later" (and said so), matched any post with "Treasury" in its name, and includes Mary Creagh's wrong post | partly: Stephen Timms, right, and no others |
+| 6 | Path | What links Yvette Cooper and Rachel Reeves? | right: both studied at the LSE | right, a different link: both held Treasury roles on Labour's front bench |
 | 7 | One MP's fact | Where did John Whittingdale study? | right | right |
 | 8 | Free text | Why was Diane Abbott suspended from the Labour Party in 2023? | said the graph does not hold it | right |
 
 The graph wins whenever the answer is spread over many articles. Plain search sees only 8
-passages, so to "How many MPs studied at King's College London?" it found only Gareth Thomas,
-the one it happened to retrieve, while the graph counted 10 with `count(DISTINCT m)`. Plain
-search wins when the answer is a reason or a story: the graph has no edge for "suspended over a
-letter to *The Observer*", and the chat said so rather than guess.
+passages out of 1,386, so to "How many MPs studied at King's College London?" it answered "one",
+the MP it happened to retrieve, while the graph counted 21 with `count(DISTINCT m)`. The gap
+grows with the data: on the first 269 MPs the same questions gave 12 and 10 where the full graph
+gives 30 and 21, and plain search found one or two both times. Plain search wins when the answer
+is a reason or a story: the graph has no edge for "suspended over a letter to *The Observer*",
+and the chat said so rather than guess.
 
 Question 5 shows the graph's weak side. Its answer is only as good as the extraction (Mary
-Creagh's post is wrong), and it answered a looser question than the one asked: its Cypher has no
-year comparison, and it matched posts by the word "Treasury", so it missed John McDonnell's
-"Shadow Chancellor of the Exchequer", which plain search found. Because the Cypher is printed,
-both slips are easy to spot. The last Lab query above shows the stricter version.
+Creagh was PPS to the Chief Secretary to the Treasury, not the Chief Secretary), and it answered
+a looser question than the one asked: its Cypher has no year comparison, and it matched posts by
+the word "Treasury", which lets select committees in and leaves "Shadow Chancellor of the
+Exchequer" out. Because the Cypher is printed, these slips are easy to spot. The last Lab query
+above shows the stricter version.
 
-The answers vary from run to run, even at temperature 0. In an earlier run of the same
-questions, plain search answered "two" to question 3 and named only Stephen Timms for question 5.
+The answers vary from run to run, even at temperature 0, and the model often needs a second try
+at its Cypher: in this run question 5 took three failed queries before one that Memgraph
+accepted.
 
 ## Left out on purpose
 

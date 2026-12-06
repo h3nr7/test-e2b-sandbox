@@ -226,8 +226,8 @@ the whole graph into Memgraph.
 **What it does:**
 - Amended after the first real run: `clean(records, members,
   chunk_texts=None)`; the constituency drop also covers `COUNCILLOR_ON`; a
-  `COUNCILLOR_ON` is kept only if its target contains the word "council" and
-  is not the Privy Council (`dropped_not_council`); names are re-spelt from
+  `COUNCILLOR_ON` is kept only if its target contains the word "council" or
+  "borough" and is not the Privy Council (`dropped_not_council`); names are re-spelt from
   their source chunk before merging. See the design's cleaning rules.
 - `clean` applies the design's cleaning rules in this order: other-source
   drop (names compared casefolded, with a leading Sir, Dame, Dr, Mr, Mrs, Ms
