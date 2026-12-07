@@ -20,7 +20,7 @@ from pathlib import Path
 from agent import Stopped
 from progress import OUTPUTS_DIR, Job, Progress, reset_stale, slugify
 
-MAX_OUTSTANDING = 5
+MAX_OUTSTANDING = 20
 
 Runner = Callable[[Job, Progress], None]
 

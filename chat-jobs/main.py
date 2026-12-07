@@ -40,7 +40,7 @@ from researcher import Researcher
 
 CHAT_MAX_TURNS = 8  # model turns per user message
 THREAD_ID = "chat"  # one conversation per run, kept by the checkpointer
-MAX_ROWS = 25  # rows find_members returns
+MAX_ROWS = 650  # rows find_members returns
 STOP_TIMEOUT_S = 15  # how long /quit waits for the running job to stop
 NOTICE_ERROR_LIMIT = 200  # characters of a job's error a notice carries
 SAFE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.md")  # a plain *.md name: no slash, no "..", no hidden file
